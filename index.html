@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#15171b">
+<title>Rótulos</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+         background: #1e2127; color: #e8e8e8; }
+  header { background: #15171b; padding: 14px 18px; display: flex; align-items: center; gap: 10px; }
+  header b { color: #f07a52; font-size: 26px; }
+  header span { font-weight: 700; letter-spacing: .5px; }
+  main { padding: 18px; max-width: 480px; margin: 0 auto; }
+  label { display: block; font-size: 14px; color: #b8bcc4; margin: 14px 0 6px; }
+  input { width: 100%; font-size: 26px; padding: 12px 14px; border-radius: 8px;
+          border: 2px solid #3a3f48; background: #2a2e35; color: #fff; outline: none; }
+  input:focus { border-color: #f07a52; }
+  .fila { display: flex; gap: 10px; align-items: flex-end; }
+  .fila > div { flex: 1; }
+  .x { font-size: 28px; font-weight: 700; padding-bottom: 12px; color: #888; }
+  #desc { min-height: 48px; margin-top: 8px; font-size: 17px; font-weight: 600; }
+  #desc.ok { color: #9be59b; }
+  #desc.mal { color: #ff7b7b; }
+  #desc.aviso { color: #ffcf5a; }
+  #total { margin: 20px 0; padding: 16px; text-align: center; background: #15171b;
+           border-radius: 8px; font-size: 30px; font-weight: 800; color: #f07a52; }
+  button { width: 100%; font-size: 22px; font-weight: 800; padding: 18px; border: 0;
+           border-radius: 8px; background: #f07a52; color: #1e2127; }
+  button:disabled { opacity: .35; }
+  #msg { margin-top: 18px; padding: 14px; border-radius: 8px; font-size: 18px; white-space: pre-line;
+         font-weight: 600; text-align: center; display: none; }
+  #msg.enviado { display: block; background: #2d3b52; color: #cfe0ff; }
+  #msg.impreso { display: block; background: #23452a; color: #b9f5c0; }
+  #msg.error { display: block; background: #4d2424; color: #ffc4c4; }
+</style>
+</head>
+<body>
+<header><b>N</b><span>RÓTULO IMPORTACIÓN</span></header>
+<main>
+  <label for="codigo">Código del material</label>
+  <input id="codigo" inputmode="numeric" autocomplete="off" placeholder="Ej: 1056620">
+  <div id="desc"></div>
+
+  <div class="fila">
+    <div><label for="cajas">Cajas</label><input id="cajas" inputmode="numeric" autocomplete="off"></div>
+    <div class="x">×</div>
+    <div><label for="unidades">Unid. por caja</label><input id="unidades" inputmode="numeric" autocomplete="off"></div>
+  </div>
+
+  <div id="total">TOTAL: — UND.</div>
+  <button id="btn" disabled>IMPRIMIR RÓTULO</button>
+  <div id="msg"></div>
+</main>
+
+<script>
+  // Dirección del buzón en Google (Apps Script)
+  const API = 'https://script.google.com/macros/s/AKfycbzOX6WateEkyvDygXTpY9QuPsJOhy5ROjWR34Od0VpZAa0xxbADZYfV1dTmIuw-gwcRMg/exec';
+
+  const $ = id => document.getElementById(id);
+  let material = null, timer = null, consulta = 0, vigilando = null;
+
+  async function api(params) {
+    const r = await fetch(API + '?' + new URLSearchParams(params));
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'Error');
+    return d;
+  }
+
+  function entero(v) { const n = parseInt(String(v).replace(/\D/g, ''), 10); return n > 0 ? n : 0; }
+
+  function actualizar() {
+    const c = entero($('cajas').value), u = entero($('unidades').value);
+    $('total').textContent = (c && u) ? 'TOTAL: ' + (c * u).toLocaleString('es-CL') + ' UND.' : 'TOTAL: — UND.';
+    $('btn').disabled = !(material && c && u);
+  }
+
+  $('codigo').addEventListener('input', () => {
+    material = null; actualizar();
+    const cod = $('codigo').value.trim();
+    clearTimeout(timer);
+    if (!cod) { $('desc').textContent = ''; return; }
+    $('desc').className = ''; $('desc').textContent = 'Buscando…';
+    const n = ++consulta;
+    timer = setTimeout(async () => {
+      try {
+        const m = (await api({ api: 'buscar', codigo: cod })).material;
+        if (n !== consulta) return;
+        if (!m) { $('desc').className = 'mal'; $('desc').textContent = '✖ Código no encontrado'; return; }
+        material = m;
+        const noUsar = /NO\s*USAR/i.test(m.descripcion);
+        $('desc').className = noUsar ? 'aviso' : 'ok';
+        $('desc').textContent = (noUsar ? '⚠ ' : '✔ ') + m.descripcion;
+        actualizar();
+      } catch (e) {
+        if (n !== consulta) return;
+        $('desc').className = 'mal'; $('desc').textContent = 'Sin conexión, intenta de nuevo';
+      }
+    }, 450);
+  });
+
+  ['cajas', 'unidades'].forEach(id => $(id).addEventListener('input', actualizar));
+
+  function mensaje(clase, texto) { $('msg').className = clase; $('msg').textContent = texto; }
+
+  $('btn').addEventListener('click', async () => {
+    const c = entero($('cajas').value), u = entero($('unidades').value);
+    if (!material || !c || !u) return;
+    $('btn').disabled = true;
+    mensaje('enviado', 'Enviando…');
+    try {
+      const r = await api({ api: 'enviar', codigo: material.codigo, cajas: c, unidades: u });
+      const resumen = material.codigo + ' · ' + c + ' × ' + u + ' = ' + r.total.toLocaleString('es-CL') + ' UND.';
+      mensaje('enviado', '📨 Enviado, esperando impresora…\n' + resumen);
+      $('codigo').value = ''; $('cajas').value = ''; $('unidades').value = '';
+      $('desc').textContent = ''; material = null; actualizar();
+      vigilar(r.id, resumen);
+    } catch (e) {
+      mensaje('error', '✖ No se pudo enviar: ' + e.message);
+      actualizar();
+    }
+  });
+
+  function vigilar(id, resumen) {
+    clearInterval(vigilando);
+    let intentos = 0;
+    vigilando = setInterval(async () => {
+      if (++intentos > 60) { clearInterval(vigilando); return; }
+      try {
+        if ((await api({ api: 'estado', id: id })).estado === 'IMPRESO') {
+          clearInterval(vigilando);
+          mensaje('impreso', '🖨️ ¡Impreso en bodega principal!\n' + resumen);
+        }
+      } catch (e) { /* reintenta */ }
+    }, 5000);
+  }
+</script>
+</body>
+</html>
