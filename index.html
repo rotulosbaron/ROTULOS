@@ -49,6 +49,12 @@
     <div><label for="unidades">Unid. por caja</label><input id="unidades" inputmode="numeric" autocomplete="off"></div>
   </div>
 
+  <div class="fila">
+    <div><label for="cajas_saldo">Cajas con saldo (opcional)</label><input id="cajas_saldo" inputmode="numeric" autocomplete="off"></div>
+    <div class="x">×</div>
+    <div><label for="unidades_saldo">Unid. del saldo</label><input id="unidades_saldo" inputmode="numeric" autocomplete="off"></div>
+  </div>
+
   <div id="total">TOTAL: — UND.</div>
   <button id="btn" disabled>IMPRIMIR RÓTULO</button>
   <div id="msg"></div>
@@ -70,10 +76,18 @@
 
   function entero(v) { const n = parseInt(String(v).replace(/\D/g, ''), 10); return n > 0 ? n : 0; }
 
-  function actualizar() {
+  function leer() {
     const c = entero($('cajas').value), u = entero($('unidades').value);
-    $('total').textContent = (c && u) ? 'TOTAL: ' + (c * u).toLocaleString('es-CL') + ' UND.' : 'TOTAL: — UND.';
-    $('btn').disabled = !(material && c && u);
+    const cs = entero($('cajas_saldo').value), us = entero($('unidades_saldo').value);
+    const saldoOk = (cs > 0) === (us > 0);   // los dos o ninguno
+    return { c, u, cs, us, saldoOk, total: c * u + cs * us };
+  }
+
+  function actualizar() {
+    const v = leer();
+    if (!v.saldoOk) $('total').textContent = 'Completa cajas y unidades del saldo';
+    else $('total').textContent = (v.c && v.u) ? 'TOTAL: ' + v.total.toLocaleString('es-CL') + ' UND.' : 'TOTAL: — UND.';
+    $('btn').disabled = !(material && v.c && v.u && v.saldoOk);
   }
 
   $('codigo').addEventListener('input', () => {
@@ -100,20 +114,22 @@
     }, 450);
   });
 
-  ['cajas', 'unidades'].forEach(id => $(id).addEventListener('input', actualizar));
+  ['cajas', 'unidades', 'cajas_saldo', 'unidades_saldo'].forEach(id => $(id).addEventListener('input', actualizar));
 
   function mensaje(clase, texto) { $('msg').className = clase; $('msg').textContent = texto; }
 
   $('btn').addEventListener('click', async () => {
-    const c = entero($('cajas').value), u = entero($('unidades').value);
-    if (!material || !c || !u) return;
+    const v = leer();
+    if (!material || !v.c || !v.u || !v.saldoOk) return;
     $('btn').disabled = true;
     mensaje('enviado', 'Enviando…');
     try {
-      const r = await api({ api: 'enviar', codigo: material.codigo, cajas: c, unidades: u });
-      const resumen = material.codigo + ' · ' + c + ' × ' + u + ' = ' + r.total.toLocaleString('es-CL') + ' UND.';
+      const r = await api({ api: 'enviar', codigo: material.codigo, cajas: v.c, unidades: v.u,
+                            cajas_saldo: v.cs, unidades_saldo: v.us });
+      const resumen = material.codigo + ' · ' + v.c + ' × ' + v.u + (v.cs ? ' + ' + v.cs + ' × ' + v.us : '') +
+                      ' = ' + r.total.toLocaleString('es-CL') + ' UND.';
       mensaje('enviado', '📨 Enviado, esperando impresora…\n' + resumen);
-      $('codigo').value = ''; $('cajas').value = ''; $('unidades').value = '';
+      ['codigo', 'cajas', 'unidades', 'cajas_saldo', 'unidades_saldo'].forEach(id => $(id).value = '');
       $('desc').textContent = ''; material = null; actualizar();
       vigilar(r.id, resumen);
     } catch (e) {
